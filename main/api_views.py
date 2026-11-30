@@ -4,9 +4,9 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from main.models import Education
+from main.models import Education, Project
 from main.permissions import IsPortfolioOwnerOrEditorOrReadOnly
-from main.serializers import EducationSerializer
+from main.serializers import EducationSerializer, ProjectSerializer
 
 
 @api_view(["GET", "HEAD", "POST"])
@@ -24,6 +24,26 @@ def education_list(request):
     serializer.is_valid(raise_exception=True)
     serializer.save()
     return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+@api_view(["GET", "HEAD", "POST"])
+@permission_classes([IsPortfolioOwnerOrEditorOrReadOnly])
+def project_list(request):
+    if request.method in ("GET", "HEAD"):
+        projects = Project.objects.order_by("title", "id")
+        return Response(ProjectSerializer(projects, many=True).data)
+
+    serializer = ProjectSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    serializer.save()
+    return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+@api_view(["GET", "HEAD"])
+@permission_classes([IsPortfolioOwnerOrEditorOrReadOnly])
+def project_detail(request, project_id):
+    project = get_object_or_404(Project, pk=project_id)
+    return Response(ProjectSerializer(project).data)
 
 
 @api_view(["GET", "HEAD", "PUT", "PATCH", "DELETE"])
