@@ -1,8 +1,10 @@
+import uuid
+
 from django.contrib.auth.models import Group, User
 from django.urls import reverse
 from rest_framework.test import APIClient, APITestCase
 
-from main.models import Education
+from main.models import Education, Project
 
 
 class EducationAPITest(APITestCase):
@@ -222,6 +224,93 @@ class EducationAPITest(APITestCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, self.detail_url)
         self.assertContains(page, 'method: "PATCH"')
+
+class ProjectAPITest(APITestCase):
+    def setUp(self):
+        self.owner = User.objects.create_superuser(
+            username="project-owner", password="test-password"
+        )
+        self.user = User.objects.create_user(
+            username="project-student", password="test-password"
+        )
+        self.project = Project.objects.create(
+            title="MyPortfolio",
+            description="Portfolio application",
+            tech_stack="Django, Flutter",
+            project_url="https://example.com/projects/myportfolio",
+        )
+        self.list_url = reverse("api:project-list")
+        self.detail_url = reverse("api:project-detail", args=[self.project.pk])
+        self.payload = {
+            "title": "Project API",
+            "description": "Created through DRF.",
+            "tech_stack": "Django REST Framework, Flutter",
+            "project_url": "https://example.com/projects/api",
+        }
+
+    def token_for(self, username, password="test-password"):
+        response = self.client.post(
+            reverse("api:token-login"),
+            {"username": username, "password": password},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.data["token"]
+
+    def test_public_list_and_detail_return_project_data(self):
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data[0]["id"], str(self.project.pk))
+        self.assertEqual(response.data[0]["title"], self.project.title)
+        self.assertEqual(response.data[0]["project_image_url"], "")
+
+        detail_response = self.client.get(self.detail_url)
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertEqual(detail_response.data["tech_stack"], self.project.tech_stack)
+        missing_url = reverse("api:project-detail", args=[uuid.uuid4()])
+        self.assertEqual(self.client.get(missing_url).status_code, 404)
+
+    def test_project_post_requires_superuser_token(self):
+        self.assertEqual(
+            self.client.post(self.list_url, self.payload, format="json").status_code,
+            401,
+        )
+
+        user_token = self.token_for("project-student")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {user_token}")
+        self.assertEqual(
+            self.client.post(self.list_url, self.payload, format="json").status_code,
+            403,
+        )
+
+        owner_token = self.token_for("project-owner")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {owner_token}")
+        response = self.client.post(
+            self.list_url,
+            {**self.payload, "id": str(uuid.uuid4())},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertNotEqual(response.data["id"], str(self.project.pk))
+        created = Project.objects.get(pk=response.data["id"])
+        self.assertEqual(created.title, self.payload["title"])
+        self.assertEqual(created.project_image_url, "")
+
+    def test_project_url_validation_and_education_route_remain_available(self):
+        owner_token = self.token_for("project-owner")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {owner_token}")
+        invalid = self.client.post(
+            self.list_url,
+            {**self.payload, "project_url": "not-a-url"},
+            format="json",
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn("project_url", invalid.data)
+        self.assertEqual(
+            self.client.get(reverse("api:education-list")).status_code,
+            200,
+        )
+
 
 class TokenAuthenticationAPITest(APITestCase):
     def setUp(self):
